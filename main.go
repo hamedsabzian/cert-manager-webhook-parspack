@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -34,6 +35,9 @@ func main() {
 type parspackSolver struct {
 	k8s  *kubernetes.Clientset
 	http *http.Client
+	// Injectable for tests; Initialize installs the real implementations.
+	lookupNS  func(zone string) ([]string, error)
+	lookupTXT func(ns, fqdn string) ([]string, error)
 }
 
 type parspackConfig struct {
@@ -51,6 +55,8 @@ func (s *parspackSolver) Initialize(cfg *rest.Config, _ <-chan struct{}) error {
 	}
 	s.k8s = cl
 	s.http = &http.Client{Timeout: 30 * time.Second}
+	s.lookupNS = defaultLookupNS
+	s.lookupTXT = defaultLookupTXT
 	return nil
 }
 
@@ -67,18 +73,86 @@ func (s *parspackSolver) Present(ch *v1alpha1.ChallengeRequest) error {
 	if err != nil {
 		return err
 	}
-	if present {
-		return nil
+	if !present {
+		_, err = s.call(http.MethodPost, s.recordsURL(cfg, zoneUUID), token, map[string]any{
+			"host":   host,
+			"type":   "TXT",
+			"ttl":    cfg.TTL,
+			"proxy":  "direct",
+			"record": map[string]string{"content": ch.Key},
+		})
+		if err != nil {
+			return err
+		}
 	}
 
-	_, err = s.call(http.MethodPost, s.recordsURL(cfg, zoneUUID), token, map[string]any{
-		"host":   host,
-		"type":   "TXT",
-		"ttl":    cfg.TTL,
-		"proxy":  "direct",
-		"record": map[string]string{"content": ch.Key},
-	})
-	return err
+	// ParsPack's two authoritative nameservers sync with a lag of up to a few
+	// minutes, and Let's Encrypt validates from multiple vantage points, so a
+	// challenge accepted while one NS is stale fails secondary validation.
+	// Hold the challenge back (cert-manager retries Present) until every
+	// authoritative NS serves the record.
+	return s.checkPropagated(ch)
+}
+
+func (s *parspackSolver) checkPropagated(ch *v1alpha1.ChallengeRequest) error {
+	zone := strings.TrimSuffix(ch.ResolvedZone, ".")
+	fqdn := strings.TrimSuffix(ch.ResolvedFQDN, ".")
+	nss, err := s.lookupNS(zone)
+	if err != nil {
+		return fmt.Errorf("finding authoritative nameservers for %s: %w", zone, err)
+	}
+	if len(nss) == 0 {
+		return fmt.Errorf("no authoritative nameservers found for %s", zone)
+	}
+	for _, ns := range nss {
+		vals, err := s.lookupTXT(ns, fqdn)
+		if err != nil {
+			return fmt.Errorf("querying %s for TXT %s: %w", ns, fqdn, err)
+		}
+		found := false
+		for _, v := range vals {
+			if v == ch.Key {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("TXT %s not yet served by %s; will retry", fqdn, ns)
+		}
+	}
+	return nil
+}
+
+func defaultLookupNS(zone string) ([]string, error) {
+	recs, err := net.LookupNS(zone)
+	if err != nil {
+		return nil, err
+	}
+	nss := make([]string, 0, len(recs))
+	for _, r := range recs {
+		nss = append(nss, strings.TrimSuffix(r.Host, "."))
+	}
+	return nss, nil
+}
+
+func defaultLookupTXT(ns, fqdn string) ([]string, error) {
+	r := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			d := net.Dialer{Timeout: 4 * time.Second}
+			return d.DialContext(ctx, network, net.JoinHostPort(ns, "53"))
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	vals, err := r.LookupTXT(ctx, fqdn)
+	// The record legitimately does not exist yet on a lagging NS; that is a
+	// "keep waiting" signal for checkPropagated, not a lookup failure.
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		return nil, nil
+	}
+	return vals, err
 }
 
 func (s *parspackSolver) CleanUp(ch *v1alpha1.ChallengeRequest) error {

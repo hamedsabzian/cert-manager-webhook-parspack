@@ -2,11 +2,13 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
 	extapi "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 )
 
@@ -82,6 +84,49 @@ func TestCallNotFoundRoundtrip(t *testing.T) {
 	}
 	if isRecordNotFound(err) {
 		t.Errorf("unrelated 400 must not be swallowed, got: %v", err)
+	}
+}
+
+// The challenge must not be handed to Let's Encrypt until every authoritative
+// nameserver serves the TXT record — ParsPack's pair syncs with a lag, and LE
+// validates from multiple vantage points.
+func TestCheckPropagated(t *testing.T) {
+	ch := &v1alpha1.ChallengeRequest{
+		ResolvedFQDN: "_acme-challenge.acme-test.signaldev.ir.",
+		ResolvedZone: "signaldev.ir.",
+		Key:          "tok-123",
+	}
+	mk := func(serving map[string][]string, nsErr error) *parspackSolver {
+		return &parspackSolver{
+			lookupNS: func(zone string) ([]string, error) {
+				if zone != "signaldev.ir" {
+					return nil, fmt.Errorf("unexpected zone %q", zone)
+				}
+				if nsErr != nil {
+					return nil, nsErr
+				}
+				return []string{"ns1.example", "ns2.example"}, nil
+			},
+			lookupTXT: func(ns, fqdn string) ([]string, error) {
+				if fqdn != "_acme-challenge.acme-test.signaldev.ir" {
+					return nil, fmt.Errorf("unexpected fqdn %q", fqdn)
+				}
+				return serving[ns], nil
+			},
+		}
+	}
+
+	if err := mk(map[string][]string{"ns1.example": {"tok-123"}, "ns2.example": {"other", "tok-123"}}, nil).checkPropagated(ch); err != nil {
+		t.Errorf("both NS serving: want nil, got %v", err)
+	}
+	if err := mk(map[string][]string{"ns1.example": {"tok-123"}}, nil).checkPropagated(ch); err == nil {
+		t.Error("lagging NS: want retry error, got nil")
+	}
+	if err := mk(map[string][]string{"ns1.example": {"stale"}, "ns2.example": {"stale"}}, nil).checkPropagated(ch); err == nil {
+		t.Error("wrong value on both NS: want retry error, got nil")
+	}
+	if err := mk(nil, errors.New("SERVFAIL")).checkPropagated(ch); err == nil {
+		t.Error("NS lookup failure: want error, got nil")
 	}
 }
 
