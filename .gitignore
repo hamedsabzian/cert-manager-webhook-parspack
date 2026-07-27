@@ -1,0 +1,22 @@
+.vscode
+.idea
+htopNovin
+upload.sh
+#rayan-socket
+.env*
+bin/*
+out
+*.sock
+/.claude/settings.local.json
+/.mcp.json
+
+# Build artifacts
+socket-service
+*.exe
+
+# Test artifacts
+test_report.xml
+
+# OS artifacts
+nul
+.DS_Store
