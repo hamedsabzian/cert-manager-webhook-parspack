@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -90,10 +91,31 @@ func (s *parspackSolver) CleanUp(ch *v1alpha1.ChallengeRequest) error {
 		"type":   "TXT",
 		"record": map[string]string{"content": ch.Key},
 	})
-	if err != nil && strings.Contains(err.Error(), "404") {
-		return nil // already gone
+	if isRecordNotFound(err) {
+		// cert-manager calls CleanUp again after a successful delete (challenge
+		// turning valid, then the finalizer); ParsPack answers the second delete
+		// with 400 "Records not found to update or delete!" rather than 404.
+		return nil
 	}
 	return err
+}
+
+// apiError preserves the HTTP status of a failed ParsPack call so callers can
+// react to the status code instead of substring-matching the message.
+type apiError struct {
+	status int
+	msg    string
+}
+
+func (e *apiError) Error() string { return e.msg }
+
+func isRecordNotFound(err error) bool {
+	var ae *apiError
+	if !errors.As(err, &ae) {
+		return false
+	}
+	return ae.status == http.StatusNotFound ||
+		(ae.status == http.StatusBadRequest && strings.Contains(strings.ToLower(ae.msg), "not found"))
 }
 
 func (s *parspackSolver) resolve(ch *v1alpha1.ChallengeRequest) (parspackConfig, string, string, error) {
@@ -230,7 +252,10 @@ func (s *parspackSolver) call(method, url, token string, body any) ([]byte, erro
 	defer resp.Body.Close()
 	out, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, fmt.Errorf("%s %s: %s: %s", method, url, resp.Status, strings.TrimSpace(string(out)))
+		return nil, &apiError{
+			status: resp.StatusCode,
+			msg:    fmt.Sprintf("%s %s: %s: %s", method, url, resp.Status, strings.TrimSpace(string(out))),
+		}
 	}
 	return out, nil
 }
