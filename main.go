@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
@@ -22,7 +23,30 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-const defaultAPIBase = "https://my.parspack.com/cdnapi"
+const (
+	defaultAPIBase = "https://my.parspack.com/cdnapi"
+
+	// Per-request cap so one wedged API call cannot eat the whole budget.
+	requestTimeout = 8 * time.Second
+	dnsTimeout     = 5 * time.Second
+
+	// Zone UUIDs are stable. The TTL only bounds how long a zone recreated in
+	// ParsPack behind our back stays wrong; a 404 invalidates immediately.
+	zoneCacheTTL = time.Hour
+
+	deleteAttempts = 4
+)
+
+// Overridden in tests.
+var (
+	// The webhook is an extension apiserver, and its generic server aborts any
+	// handler that outlives the request timeout with "http: Handler timeout".
+	// The call is torn down mid-flight — that is how CleanUp's DELETE was lost
+	// and TXT records were orphaned. Every handler stays inside this budget and
+	// returns an error instead; cert-manager retries the challenge.
+	handlerBudget    = 20 * time.Second
+	deleteBackoffMin = 250 * time.Millisecond
+)
 
 func main() {
 	groupName := os.Getenv("GROUP_NAME")
@@ -33,11 +57,13 @@ func main() {
 }
 
 type parspackSolver struct {
-	k8s  *kubernetes.Clientset
-	http *http.Client
+	http  *http.Client
+	zones zoneCache
+
 	// Injectable for tests; Initialize installs the real implementations.
-	lookupNS  func(zone string) ([]string, error)
-	lookupTXT func(ns, fqdn string) ([]string, error)
+	getSecret func(ctx context.Context, namespace, name string) (map[string][]byte, error)
+	lookupNS  func(ctx context.Context, zone string) ([]string, error)
+	lookupTXT func(ctx context.Context, ns, fqdn string) ([]string, error)
 }
 
 type parspackConfig struct {
@@ -53,37 +79,47 @@ func (s *parspackSolver) Initialize(cfg *rest.Config, _ <-chan struct{}) error {
 	if err != nil {
 		return err
 	}
-	s.k8s = cl
-	s.http = &http.Client{Timeout: 30 * time.Second}
+	s.http = &http.Client{Timeout: requestTimeout}
+	s.getSecret = func(ctx context.Context, namespace, name string) (map[string][]byte, error) {
+		sec, err := cl.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return sec.Data, nil
+	}
 	s.lookupNS = defaultLookupNS
 	s.lookupTXT = defaultLookupTXT
 	return nil
 }
 
 func (s *parspackSolver) Present(ch *v1alpha1.ChallengeRequest) error {
-	cfg, token, zoneUUID, err := s.resolve(ch)
+	ctx, cancel := context.WithTimeout(context.Background(), handlerBudget)
+	defer cancel()
+
+	cfg, token, err := s.configAndToken(ctx, ch)
 	if err != nil {
 		return err
 	}
 	host := hostOf(ch.ResolvedFQDN, ch.ResolvedZone)
 
-	// ParsPack appends when host+type already exists, so a repeated Present would
-	// pile up duplicate TXT values. Check first.
-	present, err := s.hasTXT(cfg, token, zoneUUID, host, ch.Key)
-	if err != nil {
-		return err
-	}
-	if !present {
-		_, err = s.call(http.MethodPost, s.recordsURL(cfg, zoneUUID), token, map[string]any{
+	err = s.withZone(ctx, cfg, token, ch.ResolvedZone, func(zoneUUID string) error {
+		// ParsPack appends when host+type already exists, so a repeated Present
+		// would pile up duplicate TXT values. Check first.
+		present, err := s.hasTXT(ctx, cfg, token, zoneUUID, host, ch.Key)
+		if err != nil || present {
+			return err
+		}
+		_, err = s.call(ctx, http.MethodPost, s.recordsURL(cfg, zoneUUID), token, map[string]any{
 			"host":   host,
 			"type":   "TXT",
 			"ttl":    cfg.TTL,
 			"proxy":  "direct",
 			"record": map[string]string{"content": ch.Key},
 		})
-		if err != nil {
-			return err
-		}
+		return err
+	})
+	if err != nil {
+		return err
 	}
 
 	// ParsPack's two authoritative nameservers sync with a lag of up to a few
@@ -91,40 +127,142 @@ func (s *parspackSolver) Present(ch *v1alpha1.ChallengeRequest) error {
 	// challenge accepted while one NS is stale fails secondary validation.
 	// Hold the challenge back (cert-manager retries Present) until every
 	// authoritative NS serves the record.
-	return s.checkPropagated(ch)
+	return s.checkPropagated(ctx, ch)
 }
 
-func (s *parspackSolver) checkPropagated(ch *v1alpha1.ChallengeRequest) error {
+func (s *parspackSolver) CleanUp(ch *v1alpha1.ChallengeRequest) error {
+	ctx, cancel := context.WithTimeout(context.Background(), handlerBudget)
+	defer cancel()
+
+	cfg, token, err := s.configAndToken(ctx, ch)
+	if err != nil {
+		return err
+	}
+	// Deleting by exact content: a wildcard and its apex produce two live
+	// challenges on the same host with different keys, and both records must
+	// survive until their own CleanUp.
+	body := map[string]any{
+		"host":   hostOf(ch.ResolvedFQDN, ch.ResolvedZone),
+		"type":   "TXT",
+		"record": map[string]string{"content": ch.Key},
+	}
+	err = s.withZone(ctx, cfg, token, ch.ResolvedZone, func(zoneUUID string) error {
+		return s.deleteRecord(ctx, s.recordsURL(cfg, zoneUUID), token, body)
+	})
+	if isRecordNotFound(err) {
+		// cert-manager calls CleanUp again after a successful delete (challenge
+		// turning valid, then the finalizer); ParsPack answers the second delete
+		// with 400 "Records not found to update or delete!" rather than 404.
+		return nil
+	}
+	return err
+}
+
+// deleteRecord retries the DELETE until it lands or the budget runs out. A
+// delete that is dropped — a timeout, a 5xx — orphans the TXT record for good:
+// cert-manager does not call CleanUp again once the challenge object is gone,
+// and Let's Encrypt then rejects the authorization at renewal because the only
+// record at the host holds an obsolete key.
+func (s *parspackSolver) deleteRecord(ctx context.Context, url, token string, body any) error {
+	var err error
+	for attempt := 0; ; attempt++ {
+		_, err = s.call(ctx, http.MethodDelete, url, token, body)
+		if err == nil {
+			return nil
+		}
+		// ParsPack answers a delete of an absent record with 400 "Records not
+		// found to update or delete!" — the record is gone, which is the goal.
+		// A 404 is a different thing: the zone UUID is stale, so let it out for
+		// withZone to refresh instead of reporting a phantom success.
+		if isRecordNotFound(err) && !isZoneGone(err) {
+			return nil
+		}
+		if attempt >= deleteAttempts-1 || !isRetryable(err) {
+			return err
+		}
+		if werr := sleepCtx(ctx, deleteBackoffMin<<attempt); werr != nil {
+			return errors.Join(err, werr)
+		}
+	}
+}
+
+// isRetryable reports whether a second attempt could plausibly do better:
+// transport failures, timeouts and server-side errors. Any other 4xx is the API
+// rejecting the request itself and will be rejected identically next time.
+func isRetryable(err error) bool {
+	var ae *apiError
+	if !errors.As(err, &ae) {
+		return true // transport error: dial failure, timeout, EOF
+	}
+	return ae.status >= 500 ||
+		ae.status == http.StatusTooManyRequests ||
+		ae.status == http.StatusRequestTimeout
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func (s *parspackSolver) checkPropagated(ctx context.Context, ch *v1alpha1.ChallengeRequest) error {
 	zone := strings.TrimSuffix(ch.ResolvedZone, ".")
 	fqdn := strings.TrimSuffix(ch.ResolvedFQDN, ".")
-	nss, err := s.lookupNS(zone)
+	nss, err := s.lookupNS(ctx, zone)
 	if err != nil {
 		return fmt.Errorf("finding authoritative nameservers for %s: %w", zone, err)
 	}
 	if len(nss) == 0 {
 		return fmt.Errorf("no authoritative nameservers found for %s", zone)
 	}
-	for _, ns := range nss {
-		vals, err := s.lookupTXT(ns, fqdn)
-		if err != nil {
-			return fmt.Errorf("querying %s for TXT %s: %w", ns, fqdn, err)
-		}
-		found := false
-		for _, v := range vals {
-			if v == ch.Key {
-				found = true
-				break
+
+	// The queries are independent, and a lagging nameserver costs the full DNS
+	// timeout — sequentially that was a multiple of it inside a handler that
+	// must return quickly.
+	errs := make([]error, len(nss))
+	var wg sync.WaitGroup
+	for i, ns := range nss {
+		wg.Add(1)
+		go func(i int, ns string) {
+			defer wg.Done()
+			vals, err := s.lookupTXT(ctx, ns, fqdn)
+			switch {
+			case err != nil:
+				errs[i] = fmt.Errorf("querying %s for TXT %s: %w", ns, fqdn, err)
+			case !contains(vals, ch.Key):
+				errs[i] = fmt.Errorf("TXT %s not yet served by %s; will retry", fqdn, ns)
 			}
-		}
-		if !found {
-			return fmt.Errorf("TXT %s not yet served by %s; will retry", fqdn, ns)
+		}(i, ns)
+	}
+	wg.Wait()
+
+	// Report in nameserver order so the same lag produces the same message.
+	for _, err := range errs {
+		if err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func defaultLookupNS(zone string) ([]string, error) {
-	recs, err := net.LookupNS(zone)
+func contains(vals []string, want string) bool {
+	for _, v := range vals {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func defaultLookupNS(ctx context.Context, zone string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, dnsTimeout)
+	defer cancel()
+	recs, err := net.DefaultResolver.LookupNS(ctx, zone)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +273,7 @@ func defaultLookupNS(zone string) ([]string, error) {
 	return nss, nil
 }
 
-func defaultLookupTXT(ns, fqdn string) ([]string, error) {
+func defaultLookupTXT(ctx context.Context, ns, fqdn string) ([]string, error) {
 	r := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -143,7 +281,7 @@ func defaultLookupTXT(ns, fqdn string) ([]string, error) {
 			return d.DialContext(ctx, network, net.JoinHostPort(ns, "53"))
 		},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, dnsTimeout)
 	defer cancel()
 	vals, err := r.LookupTXT(ctx, fqdn)
 	// The record legitimately does not exist yet on a lagging NS; that is a
@@ -153,25 +291,6 @@ func defaultLookupTXT(ns, fqdn string) ([]string, error) {
 		return nil, nil
 	}
 	return vals, err
-}
-
-func (s *parspackSolver) CleanUp(ch *v1alpha1.ChallengeRequest) error {
-	cfg, token, zoneUUID, err := s.resolve(ch)
-	if err != nil {
-		return err
-	}
-	_, err = s.call(http.MethodDelete, s.recordsURL(cfg, zoneUUID), token, map[string]any{
-		"host":   hostOf(ch.ResolvedFQDN, ch.ResolvedZone),
-		"type":   "TXT",
-		"record": map[string]string{"content": ch.Key},
-	})
-	if isRecordNotFound(err) {
-		// cert-manager calls CleanUp again after a successful delete (challenge
-		// turning valid, then the finalizer); ParsPack answers the second delete
-		// with 400 "Records not found to update or delete!" rather than 404.
-		return nil
-	}
-	return err
 }
 
 // apiError preserves the HTTP status of a failed ParsPack call so callers can
@@ -192,17 +311,95 @@ func isRecordNotFound(err error) bool {
 		(ae.status == http.StatusBadRequest && strings.Contains(strings.ToLower(ae.msg), "not found"))
 }
 
-func (s *parspackSolver) resolve(ch *v1alpha1.ChallengeRequest) (parspackConfig, string, string, error) {
+// isZoneGone reports a 404 on a zone-scoped URL, i.e. the zone UUID we used is
+// no longer valid. ParsPack signals a missing *record* with a 400 instead.
+func isZoneGone(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == http.StatusNotFound
+}
+
+// zoneCache holds zone UUIDs so the 200-entry zone listing is not fetched on
+// every Present and CleanUp; that listing was the largest fixed cost in each
+// handler.
+type zoneCache struct {
+	mu  sync.Mutex
+	m   map[string]zoneEntry
+	ttl time.Duration // zero means zoneCacheTTL
+}
+
+type zoneEntry struct {
+	uuid    string
+	expires time.Time
+}
+
+func (c *zoneCache) get(key string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[key]
+	if !ok || time.Now().After(e.expires) {
+		return "", false
+	}
+	return e.uuid, true
+}
+
+func (c *zoneCache) put(key, uuid string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ttl := c.ttl
+	if ttl == 0 {
+		ttl = zoneCacheTTL
+	}
+	if c.m == nil {
+		c.m = make(map[string]zoneEntry)
+	}
+	c.m[key] = zoneEntry{uuid: uuid, expires: time.Now().Add(ttl)}
+}
+
+func (c *zoneCache) drop(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.m, key)
+}
+
+func zoneKey(apiBase, zone string) string {
+	return strings.ToLower(apiBase + "|" + strings.TrimSuffix(zone, "."))
+}
+
+// withZone runs fn against the zone's UUID, taking it from the cache when
+// possible. If a cached UUID draws a 404 it no longer names a zone, so the
+// entry is dropped and fn runs once more against a freshly looked-up UUID.
+func (s *parspackSolver) withZone(ctx context.Context, cfg parspackConfig, token, zone string, fn func(zoneUUID string) error) error {
+	key := zoneKey(cfg.APIBase, zone)
+	uuid, cached := s.zones.get(key)
+	if !cached {
+		var err error
+		if uuid, err = s.fetchZoneUUID(ctx, cfg, token, zone); err != nil {
+			return err
+		}
+		s.zones.put(key, uuid)
+	}
+
+	err := fn(uuid)
+	if !cached || !isZoneGone(err) {
+		return err
+	}
+
+	s.zones.drop(key)
+	uuid, lerr := s.fetchZoneUUID(ctx, cfg, token, zone)
+	if lerr != nil {
+		return lerr
+	}
+	s.zones.put(key, uuid)
+	return fn(uuid)
+}
+
+func (s *parspackSolver) configAndToken(ctx context.Context, ch *v1alpha1.ChallengeRequest) (parspackConfig, string, error) {
 	cfg, err := loadConfig(ch.Config)
 	if err != nil {
-		return cfg, "", "", err
+		return cfg, "", err
 	}
-	token, err := s.token(cfg, ch.ResourceNamespace)
-	if err != nil {
-		return cfg, "", "", err
-	}
-	zoneUUID, err := s.zoneUUID(cfg, token, ch.ResolvedZone)
-	return cfg, token, zoneUUID, err
+	token, err := s.token(ctx, cfg, ch.ResourceNamespace)
+	return cfg, token, err
 }
 
 func loadConfig(raw *extapi.JSON) (parspackConfig, error) {
@@ -222,12 +419,12 @@ func loadConfig(raw *extapi.JSON) (parspackConfig, error) {
 	return cfg, nil
 }
 
-func (s *parspackSolver) token(cfg parspackConfig, ns string) (string, error) {
+func (s *parspackSolver) token(ctx context.Context, cfg parspackConfig, ns string) (string, error) {
 	ref := cfg.APITokenSecretRef
 	if ref.Name == "" {
 		return "", fmt.Errorf("apiTokenSecretRef.name is required")
 	}
-	sec, err := s.k8s.CoreV1().Secrets(ns).Get(context.TODO(), ref.Name, metav1.GetOptions{})
+	data, err := s.getSecret(ctx, ns, ref.Name)
 	if err != nil {
 		return "", fmt.Errorf("getting secret %s/%s: %w", ns, ref.Name, err)
 	}
@@ -235,7 +432,7 @@ func (s *parspackSolver) token(cfg parspackConfig, ns string) (string, error) {
 	if key == "" {
 		key = "apiToken"
 	}
-	v, ok := sec.Data[key]
+	v, ok := data[key]
 	if !ok {
 		return "", fmt.Errorf("key %q not found in secret %s/%s", key, ns, ref.Name)
 	}
@@ -246,10 +443,10 @@ func (s *parspackSolver) recordsURL(cfg parspackConfig, zoneUUID string) string 
 	return fmt.Sprintf("%s/external/api/v2/zones/%s/dns-records", cfg.APIBase, zoneUUID)
 }
 
-func (s *parspackSolver) zoneUUID(cfg parspackConfig, token, zone string) (string, error) {
+func (s *parspackSolver) fetchZoneUUID(ctx context.Context, cfg parspackConfig, token, zone string) (string, error) {
 	want := strings.TrimSuffix(zone, ".")
 	// ponytail: one unpaginated page of zones; add a ?page= loop if the account ever exceeds 200
-	raw, err := s.call(http.MethodGet, cfg.APIBase+"/external/api/v1/zones?per_page=200", token, nil)
+	raw, err := s.call(ctx, http.MethodGet, cfg.APIBase+"/external/api/v1/zones?per_page=200", token, nil)
 	if err != nil {
 		return "", err
 	}
@@ -270,8 +467,8 @@ func (s *parspackSolver) zoneUUID(cfg parspackConfig, token, zone string) (strin
 	return "", fmt.Errorf("zone %q not found in ParsPack account", want)
 }
 
-func (s *parspackSolver) hasTXT(cfg parspackConfig, token, zoneUUID, host, value string) (bool, error) {
-	raw, err := s.call(http.MethodGet, s.recordsURL(cfg, zoneUUID), token, nil)
+func (s *parspackSolver) hasTXT(ctx context.Context, cfg parspackConfig, token, zoneUUID, host, value string) (bool, error) {
+	raw, err := s.call(ctx, http.MethodGet, s.recordsURL(cfg, zoneUUID), token, nil)
 	if err != nil {
 		return false, err
 	}
@@ -301,7 +498,7 @@ func (s *parspackSolver) hasTXT(cfg parspackConfig, token, zoneUUID, host, value
 	return false, nil
 }
 
-func (s *parspackSolver) call(method, url, token string, body any) ([]byte, error) {
+func (s *parspackSolver) call(ctx context.Context, method, url, token string, body any) ([]byte, error) {
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -310,7 +507,7 @@ func (s *parspackSolver) call(method, url, token string, body any) ([]byte, erro
 		}
 		rdr = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, url, rdr)
+	req, err := http.NewRequestWithContext(ctx, method, url, rdr)
 	if err != nil {
 		return nil, err
 	}

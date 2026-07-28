@@ -38,6 +38,28 @@ annotations:
   cert-manager.io/cluster-issuer: "parspack-issuer"
 ```
 
+## Handler behaviour
+
+The webhook runs as an extension apiserver, which tears down any handler that
+outlives its request timeout (`http: Handler timeout`) — a `CleanUp` killed that
+way orphans the TXT record for good, and Let's Encrypt then rejects the
+authorization at renewal because the only record left holds an obsolete key.
+So:
+
+- Every `Present` / `CleanUp` runs under a 20s budget (`handlerBudget`), with an
+  8s cap per API request. Exceeding it returns an error and cert-manager retries.
+- Zone UUIDs are cached for an hour (`zoneCacheTTL`), so the 200-entry zone
+  listing is fetched once instead of on every call. A 404 from the record
+  endpoint invalidates the entry and the call is retried against a fresh UUID.
+- The `CleanUp` DELETE is retried up to 4 times with exponential backoff, but
+  only for failures a retry could survive (transport errors, 5xx, 429, 408).
+  ParsPack's 400 `Records not found to update or delete!` stays a success.
+- The propagation check queries the authoritative nameservers concurrently.
+
+Records are always addressed by exact TXT content. A wildcard and its apex are
+two live challenges on the same host with different keys — never delete "the
+other" records at a host.
+
 ## Required cert-manager change
 
 cert-manager in this cluster runs with default flags, so DNS-01 propagation checks
@@ -64,4 +86,6 @@ NXDOMAIN:
 go test ./...
 ```
 
-Covers FQDN-to-host conversion and config defaults. The Dockerfile runs it during build.
+Covers FQDN-to-host conversion, config defaults, the zone-UUID cache and its
+404 invalidation, the `CleanUp` retry policy, the handler budget, and the
+propagation gate. The Dockerfile runs the suite during build.
