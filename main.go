@@ -26,6 +26,10 @@ import (
 const (
 	defaultAPIBase = "https://my.parspack.com/cdnapi"
 
+	// ParsPack's WAF answers Go's default "Go-http-client/1.1" with a 403
+	// "IP Blocked" page from the cluster's egress IP; curl's UA passes.
+	userAgent = "curl/8.0"
+
 	// Per-request cap so one wedged API call cannot eat the whole budget.
 	requestTimeout = 8 * time.Second
 	dnsTimeout     = 5 * time.Second
@@ -513,6 +517,7 @@ func (s *parspackSolver) call(ctx context.Context, method, url, token string, bo
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", userAgent)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

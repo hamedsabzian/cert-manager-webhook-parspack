@@ -102,6 +102,24 @@ func TestIsRetryable(t *testing.T) {
 	}
 }
 
+// ParsPack's WAF blocks Go's default User-Agent; every API call must override it.
+func TestCallSetsUserAgent(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.UserAgent()
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	s := &parspackSolver{http: &http.Client{Timeout: 5 * time.Second}}
+	if _, err := s.call(context.Background(), http.MethodGet, srv.URL, "tok", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got != userAgent {
+		t.Errorf("User-Agent = %q, want %q", got, userAgent)
+	}
+}
+
 // End-to-end through call(): the exact body ParsPack returned in production
 // must come back as an *apiError that isRecordNotFound accepts, while an
 // unrelated 400 must still surface as a real error.
