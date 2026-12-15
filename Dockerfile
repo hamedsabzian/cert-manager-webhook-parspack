@@ -12,7 +12,7 @@ RUN go mod download
 COPY main.go main_test.go ./
 RUN go test ./... && go build -ldflags="-s -w" -o /webhook .
 
-FROM alpine:3.20
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates
 COPY --from=build /webhook /webhook
 USER 1000:1000
