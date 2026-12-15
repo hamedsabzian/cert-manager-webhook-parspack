@@ -1,4 +1,4 @@
-module git.signaldev.ir/tools/cert-manager-webhook-parspack
+module github.com/hamedsabzian/cert-manager-webhook-parspack
 
 go 1.22.0
 

@@ -1,7 +1,6 @@
-# The build network is restricted; "|" (unlike ",") falls through on any proxy
-# error, so a mirror returning 403 does not abort the download.
-# aliyun goes first: goproxy.io answers 404 for golang.org/x/* from here.
-ARG GOPROXY=https://mirrors.aliyun.com/goproxy|https://goproxy.io|https://repo.parspack.com/golang|direct
+# Override with --build-arg GOPROXY=... (use "|" instead of "," between mirrors to
+# fall through on any proxy error) if the default is unreachable from your network.
+ARG GOPROXY=https://proxy.golang.org,direct
 
 FROM golang:1.22-alpine AS build
 ARG GOPROXY

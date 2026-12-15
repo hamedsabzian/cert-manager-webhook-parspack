@@ -21,12 +21,12 @@ func jsonRaw(s string) *extapi.JSON { return &extapi.JSON{Raw: []byte(s)} }
 
 func TestHostOf(t *testing.T) {
 	cases := []struct{ fqdn, zone, want string }{
-		{"_acme-challenge.bots.drserita.com.", "drserita.com.", "_acme-challenge.bots"},
-		{"_acme-challenge.drserita.com.", "drserita.com.", "_acme-challenge"},
-		{"_acme-challenge.a.b.c.signaldev.ir.", "signaldev.ir.", "_acme-challenge.a.b.c"},
-		{"drserita.com.", "drserita.com.", "@"},
-		{"DrSerita.com.", "drserita.com.", "@"},
-		{"_acme-challenge.bots.drserita.com", "drserita.com", "_acme-challenge.bots"},
+		{"_acme-challenge.bots.example.com.", "example.com.", "_acme-challenge.bots"},
+		{"_acme-challenge.example.com.", "example.com.", "_acme-challenge"},
+		{"_acme-challenge.a.b.c.example.org.", "example.org.", "_acme-challenge.a.b.c"},
+		{"example.com.", "example.com.", "@"},
+		{"Example.com.", "example.com.", "@"},
+		{"_acme-challenge.bots.example.com", "example.com", "_acme-challenge.bots"},
 	}
 	for _, c := range cases {
 		if got := hostOf(c.fqdn, c.zone); got != c.want {
@@ -159,14 +159,14 @@ func TestCallNotFoundRoundtrip(t *testing.T) {
 // validates from multiple vantage points.
 func TestCheckPropagated(t *testing.T) {
 	ch := &v1alpha1.ChallengeRequest{
-		ResolvedFQDN: "_acme-challenge.acme-test.signaldev.ir.",
-		ResolvedZone: "signaldev.ir.",
+		ResolvedFQDN: "_acme-challenge.acme-test.example.org.",
+		ResolvedZone: "example.org.",
 		Key:          "tok-123",
 	}
 	mk := func(serving map[string][]string, nsErr error) *parspackSolver {
 		return &parspackSolver{
 			lookupNS: func(_ context.Context, zone string) ([]string, error) {
-				if zone != "signaldev.ir" {
+				if zone != "example.org" {
 					return nil, fmt.Errorf("unexpected zone %q", zone)
 				}
 				if nsErr != nil {
@@ -175,7 +175,7 @@ func TestCheckPropagated(t *testing.T) {
 				return []string{"ns1.example", "ns2.example"}, nil
 			},
 			lookupTXT: func(_ context.Context, ns, fqdn string) ([]string, error) {
-				if fqdn != "_acme-challenge.acme-test.signaldev.ir" {
+				if fqdn != "_acme-challenge.acme-test.example.org" {
 					return nil, fmt.Errorf("unexpected fqdn %q", fqdn)
 				}
 				return serving[ns], nil

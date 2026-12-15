@@ -1,22 +1,14 @@
-.vscode
-.idea
-htopNovin
-upload.sh
-#rayan-socket
-.env*
-bin/*
-out
-*.sock
-/.claude/settings.local.json
-/.mcp.json
-
-# Build artifacts
-socket-service
+# Binaries
+/webhook
 *.exe
+bin/
 
-# Test artifacts
-test_report.xml
+# Test output
+*.out
+coverage.txt
 
-# OS artifacts
-nul
+# Local env / editors / OS
+.env*
+.vscode/
+.idea/
 .DS_Store

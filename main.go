@@ -537,7 +537,7 @@ func (s *parspackSolver) call(ctx context.Context, method, url, token string, bo
 }
 
 // hostOf turns an ACME FQDN into the record host ParsPack expects,
-// e.g. ("_acme-challenge.bots.drserita.com.", "drserita.com.") -> "_acme-challenge.bots"
+// e.g. ("_acme-challenge.bots.example.com.", "example.com.") -> "_acme-challenge.bots"
 func hostOf(fqdn, zone string) string {
 	f := strings.TrimSuffix(fqdn, ".")
 	z := strings.TrimSuffix(zone, ".")

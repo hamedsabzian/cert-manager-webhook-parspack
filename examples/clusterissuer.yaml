@@ -1,0 +1,43 @@
+# ClusterIssuer using the ParsPack DNS-01 webhook.
+# Start with the staging server; switch to production once it works.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: parspack-issuer-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    email: you@example.com
+    privateKeySecretRef:
+      name: parspack-issuer-staging-account-key
+    solvers:
+      - dns01:
+          webhook:
+            groupName: acme.example.com # must equal the webhook's GROUP_NAME
+            solverName: parspack
+            config:
+              apiTokenSecretRef:
+                name: parspack-api-token
+                key: apiToken
+              ttl: 60
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: parspack-issuer
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: you@example.com
+    privateKeySecretRef:
+      name: parspack-issuer-account-key
+    solvers:
+      - dns01:
+          webhook:
+            groupName: acme.example.com
+            solverName: parspack
+            config:
+              apiTokenSecretRef:
+                name: parspack-api-token
+                key: apiToken
+              ttl: 60

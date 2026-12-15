@@ -1,0 +1,32 @@
+name: Bug report / گزارش باگ
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Remove API tokens and other secrets from everything you paste.**
+        Security problems: use the private reporting link in SECURITY.md instead.
+  - type: input
+    id: version
+    attributes:
+      label: Webhook version / image tag
+    validations:
+      required: true
+  - type: input
+    id: cm
+    attributes:
+      label: cert-manager version
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Webhook logs and `kubectl describe challenge` output
+      render: shell

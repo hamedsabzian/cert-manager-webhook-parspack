@@ -1,0 +1,15 @@
+# Wildcard + apex certificate. Both names create TXT records on the same host;
+# the webhook keeps them apart by exact content.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: example-com
+  namespace: default
+spec:
+  secretName: example-com-tls
+  issuerRef:
+    name: parspack-issuer
+    kind: ClusterIssuer
+  dnsNames:
+    - example.com
+    - "*.example.com"
