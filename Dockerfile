@@ -2,7 +2,7 @@
 # fall through on any proxy error) if the default is unreachable from your network.
 ARG GOPROXY=https://proxy.golang.org,direct
 
-FROM golang:1.22-alpine AS build
+FROM golang:1.27-alpine AS build
 ARG GOPROXY
 ENV GOPROXY=${GOPROXY} CGO_ENABLED=0
 RUN apk add --no-cache git
