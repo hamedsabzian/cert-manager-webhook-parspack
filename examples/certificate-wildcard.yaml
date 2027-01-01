@@ -1,5 +1,6 @@
-# Wildcard + apex certificate. Both names create TXT records on the same host;
-# the webhook keeps them apart by exact content.
+# گواهی دامنهٔ اصلی و وایلدکارد آن. وب‌هوک دو چالش را با مقدار TXT از هم تشخیص می‌دهد.
+# برای آزمایش، نام صادرکننده را به parspack-issuer-staging تغییر دهید.
+# Production issuer by default. Use parspack-issuer-staging for testing.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:

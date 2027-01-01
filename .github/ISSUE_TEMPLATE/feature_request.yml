@@ -1,14 +1,14 @@
-name: Feature request / درخواست قابلیت
-description: Suggest an improvement
+name: پیشنهاد قابلیت / Feature request
+description: برای بهبود وب‌هوک یا مستندات آن پیشنهاد بدهید.
 labels: [enhancement]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: What problem are you trying to solve?
+      label: چه مشکلی را می‌خواهید حل کنید؟ / What problem are you trying to solve?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: Proposed solution
+      label: راه‌حل پیشنهادی / Proposed solution

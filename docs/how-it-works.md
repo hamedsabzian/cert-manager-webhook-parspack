@@ -1,45 +1,42 @@
-# How it works
+<div dir="rtl">
 
-English | [فارسی](how-it-works.fa.md)
+# وب‌هوک پارس‌پک چطور کار می‌کند؟
 
-## Background: DNS-01 and webhooks
+**فارسی** · [English](how-it-works.en.md)
 
-For a DNS-01 challenge, Let's Encrypt gives cert-manager a token and expects to find `TXT <token-digest>` at `_acme-challenge.<domain>`. cert-manager delegates the DNS part to a *solver*. For providers it does not support natively it calls an external **webhook** with two operations:
+برای صدور گواهی به روش DNS-01، سرویس Let's Encrypt بررسی می‌کند که رکورد `TXT` در نشانی `_acme-challenge.<domain>` مقدار مورد انتظار را داشته باشد. برای این کار، cert-manager مقدار لازم را محاسبه می‌کند و مدیریت رکورد را به وب‌هوک `parspack` می‌سپارد.
 
-- `Present` — make the TXT record exist.
-- `CleanUp` — remove it.
+مثلاً اگر یک گواهی برای `example.com` و `*.example.com` بخواهید، ممکن است هم‌زمان دو مقدار متفاوت در `_acme-challenge.example.com` ببینید. هر مقدار مربوط به یک چالش است. تا پایان اعتبارسنجی هر دو را نگه دارید و پاک‌سازی را به وب‌هوک بسپارید.
 
-This project implements both for ParsPack, under the solver name `parspack`.
+## ایجاد رکورد با `Present`
 
-## `Present`
+1. وب‌هوک تنظیمات را از درخواست cert-manager و توکن پارس‌پک را از `Secret` می‌خواند.
+2. نام کامل رکورد را به نام نسبی آن در ناحیهٔ DNS تبدیل می‌کند. برای نمونه، `_acme-challenge.app.example.com.` در ناحیهٔ `example.com.` به `_acme-challenge.app` تبدیل می‌شود. برای ریشهٔ ناحیه از `@` استفاده می‌کند.
+3. شناسهٔ ناحیه (UUID) را با `GET /external/api/v1/zones` پیدا می‌کند و یک ساعت در حافظه نگه می‌دارد.
+4. رکوردهای موجود را می‌خواند. فقط اگر مقدار مورد نظر در رکوردهای TXT همان نام وجود نداشته باشد، با `POST` آن را اضافه می‌کند. به این ترتیب اجرای دوبارهٔ `Present` مقدار تکراری نمی‌سازد.
+5. هم‌زمان از همهٔ نیم‌سرورهای مسئول دامنه دربارهٔ رکورد TXT پرس‌وجو می‌کند. اگر حتی یکی از آن‌ها مقدار تازه را برنگرداند، وب‌هوک خطا می‌دهد و cert-manager بعداً دوباره `Present` را فراخوانی می‌کند.
 
-1. Read the solver config and the API token from the referenced Secret.
-2. Convert the FQDN to a ParsPack host (`_acme-challenge.app.example.com.` in zone `example.com.` → `_acme-challenge.app`; the apex becomes `@`).
-3. Resolve the zone UUID (`GET /v1/zones`, cached for 1 h).
-4. List the zone's records; if a TXT with the exact value already exists, skip creation (ParsPack *appends* to an existing host+type, so blindly re-posting would accumulate duplicates).
-5. `POST` the TXT record.
-6. **Propagation gate:** look up the zone's NS records, query each nameserver directly (concurrently) for the TXT, and return an error until every one returns the value. cert-manager retries `Present`, so the challenge simply waits.
+## حذف رکورد با `CleanUp`
 
-## `CleanUp`
+1. وب‌هوک تنظیمات، توکن و شناسهٔ ناحیه را مانند مرحلهٔ قبل پیدا می‌کند.
+2. با درخواست `DELETE` فقط مقدار TXT مربوط به همین چالش را حذف می‌کند. مقدارهای دیگر همان رکورد برای چالش‌های هم‌زمان باقی می‌مانند.
+3. برای حذف رکورد در مجموع حداکثر ۴ بار تلاش می‌کند. فقط در صورت خطای شبکه یا پاسخ‌های `5xx`، `429` و `408` دوباره تلاش می‌کند. فاصلهٔ تلاش‌ها از ۲۵۰ میلی‌ثانیه شروع می‌شود و هر بار دو برابر می‌شود.
+4. اگر cert-manager دوباره درخواست حذف بدهد، پارس‌پک ممکن است پاسخ `400 Records not found to update or delete!` بدهد. در این حالت رکورد از قبل حذف شده و وب‌هوک نتیجه را موفق در نظر می‌گیرد.
 
-1. Same config/token/zone resolution.
-2. `DELETE` the record **by exact content** — a wildcard and its apex produce two live challenges on one host with different values, and each must survive until its own `CleanUp`.
-3. Retry up to 4 times with exponential backoff (250 ms base) for transport errors, 5xx, 429 and 408 only.
-4. ParsPack's `400 Records not found to update or delete!` means the record is already gone, which is the goal, so it counts as success. cert-manager calls `CleanUp` again after success, so this must be tolerated.
+## تصمیم‌های طراحی
 
-## Design decisions
-
-| Decision | Reason |
+| تصمیم | دلیل |
 |---|---|
-| 20 s budget per call, 8 s per API request | The webhook is an extension apiserver that aborts handlers exceeding its request timeout (`http: Handler timeout`). A `CleanUp` killed that way orphans the TXT record, and the renewal later fails because the only record left holds an obsolete key. |
-| Propagation gate on *all* authoritative NS | ParsPack's nameservers sync with up to minutes of lag; Let's Encrypt validates from several vantage points, so a stale NS fails secondary validation. |
-| Zone UUID cache + 404 invalidation | The 200-entry zone listing was the largest fixed cost per call. A 404 means the cached UUID is stale; the entry is dropped and the call retried once. |
-| Delete by content, never "all at host" | Wildcard + apex coexist on one host. |
-| `User-Agent: curl/8.0` | ParsPack's WAF was observed returning `403 IP Blocked` for Go's default User-Agent. |
-| Public resolvers in cert-manager | Avoids cached `NXDOMAIN` from in-cluster DNS during cert-manager's own propagation check. |
+| سقف ۲۰ ثانیه برای هر فراخوانی وب‌هوک و ۸ ثانیه برای هر درخواست API | اگر سرور کوبرنتیز درخواست را به دلیل طولانی شدن قطع کند، ممکن است پاک‌سازی نیمه‌تمام بماند. |
+| بررسی همهٔ نیم‌سرورها | همگام‌سازی نیم‌سرورها ممکن است چند دقیقه طول بکشد. اگر یکی از آن‌ها هنوز پاسخ قدیمی بدهد، اعتبارسنجی از بعضی نقاط شبکه ممکن است شکست بخورد. |
+| ذخیرهٔ موقت شناسهٔ ناحیه | نیاز به دریافت فهرست ناحیه‌ها کمتر می‌شود. با پاسخ `404`، وب‌هوک شناسهٔ ذخیره‌شده را کنار می‌گذارد و یک بار دیگر با شناسهٔ تازه تلاش می‌کند. |
+| ارسال `User-Agent: curl/8.0` | دیوارهٔ آتش پارس‌پک در برخی موارد برای شناسهٔ پیش‌فرض Go پاسخ `403 IP Blocked` داده است. |
+| تغییر اختیاری سرورهای DNS در cert-manager | وقتی پاسخ DNS داخلی با پاسخ عمومی فرق دارد، می‌توان سرور دیگری تعیین کرد. کش سرور انتخابی هم ممکن است بررسی را به تأخیر بیندازد. |
 
-## Source layout
+## ساختار کد
 
-- `main.go` — the whole solver (config, API client, zone cache, propagation check, handlers).
-- `main_test.go` — unit tests with fakes for Secret lookup, DNS and the ParsPack HTTP API.
-- `Dockerfile` — multi-stage build; runs the tests, produces a non-root Alpine image.
+- فایل [main.go](../main.go) شامل تنظیمات، ارتباط با API پارس‌پک، مدیریت شناسهٔ ناحیه و بررسی انتشار رکورد است.
+- فایل [main_test.go](../main_test.go) آزمون‌های واحد را با شبیه‌سازی Secret، پاسخ DNS و API پارس‌پک اجرا می‌کند.
+- فایل [Dockerfile](../Dockerfile) در چند مرحله آزمون‌ها را اجرا می‌کند و ایمیجی بر پایهٔ Alpine می‌سازد که با کاربر غیرریشه اجرا می‌شود.
+
+</div>

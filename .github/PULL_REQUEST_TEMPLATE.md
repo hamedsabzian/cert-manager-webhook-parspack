@@ -1,11 +1,14 @@
-## What and why
+## چه چیزی تغییر کرده و چرا؟
 
-<!-- What does this change, and why? Link the issue: Fixes #123 -->
+<!-- شرح تغییر و دلیل آن را به فارسی یا انگلیسی بنویسید. در صورت وجود، به گزارش مربوط پیوند بدهید. -->
+<!-- Describe the change and its motivation in Persian or English. Link the related issue if applicable. -->
 
-## Checklist
+## پیش از ارسال
 
-- [ ] `go vet ./...` and `go test ./...` pass
-- [ ] Tests added/updated for behavior changes
-- [ ] English **and** Persian docs updated (or noted below that help is needed)
-- [ ] Commit messages follow Conventional Commits
-- [ ] No tokens, secrets or private domains in the diff
+- [ ] دستورهای `go vet ./...` و `go test ./...` بدون خطا اجرا می‌شوند.
+- [ ] برای تغییر رفتار، آزمون‌ها را اضافه یا به‌روز کرده‌ام.
+- [ ] مستندات فارسی و انگلیسی را به‌روز کرده‌ام یا نیاز به کمک در ترجمه را توضیح داده‌ام.
+- [ ] پیام‌های کامیت از الگوی Conventional Commits پیروی می‌کنند.
+- [ ] تغییرات شامل توکن، اطلاعات محرمانه یا دامنهٔ خصوصی نیستند.
+
+<!-- Check tests, bilingual docs, Conventional Commits, and the diff for secrets or private domains. -->

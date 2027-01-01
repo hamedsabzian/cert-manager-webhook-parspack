@@ -1,21 +1,22 @@
-# Security Policy
+<div dir="rtl">
 
-English | [فارسی](SECURITY.fa.md)
+# سیاست امنیتی
 
-## Supported versions
+**فارسی** · [English](SECURITY.en.md)
 
-Only the latest release (and the `main` branch) receives security fixes.
+## نسخه‌های پشتیبانی‌شده
 
-## Reporting a vulnerability
+فقط آخرین نسخه‌ی منتشرشده (و شاخه‌ی `main`) اصلاحیه‌ی امنیتی می‌گیرد.
 
-**Please do not open a public issue for security problems.**
+## گزارش آسیب‌پذیری
 
-Use GitHub's private reporting: go to the repository's **Security** tab → **Report a vulnerability**
-(<https://github.com/hamedsabzian/cert-manager-webhook-parspack/security/advisories/new>).
+**گزارش آسیب‌پذیری را در بخش عمومی مخزن منتشر نکنید.** از [فرم گزارش خصوصی آسیب‌پذیری در گیت‌هاب](https://github.com/hamedsabzian/cert-manager-webhook-parspack/security/advisories/new) استفاده کنید.
 
-Include what you found, how to reproduce it, and the impact. You can expect an acknowledgement within a few days; this is a volunteer-maintained project, so fix timelines are best-effort.
+شرح مشکل، مراحل بازتولید و پیامدهای آن را بنویسید. معمولاً ظرف چند روز دریافت گزارش را تأیید می‌کنیم. نگه‌داری پروژه داوطلبانه است و زمان رفع مشکل به شرایط بستگی دارد.
 
-## Scope and handling of secrets
+## حفاظت از توکن
 
-- The webhook reads a ParsPack API token from a Kubernetes `Secret`. That token can read stored private keys on ParsPack's side — **never paste it into issues, logs or pull requests**. If you leaked one, revoke it in the ParsPack dashboard immediately.
-- The webhook's service account only needs `get` on the token Secret's namespace; grant nothing broader.
+- وب‌هوک توکن API پارس‌پک را از یک `Secret` در کوبرنتیز می‌خواند. این توکن می‌تواند کلیدهای خصوصی ذخیره‌شده در پارس‌پک را بخواند. **توکن را در گزارش‌ها، لاگ‌ها یا درخواست‌های ادغام قرار ندهید.** اگر توکن افشا شد، فوراً آن را از پنل پارس‌پک باطل کنید.
+- برای خواندن توکن، به حساب سرویس وب‌هوک فقط مجوز `get` روی همان `Secret` را بدهید.
+
+</div>

@@ -1,16 +1,22 @@
-# Contributing
+<div dir="rtl">
 
-English | [فارسی](CONTRIBUTING.fa.md)
+# راهنمای مشارکت
 
-Thanks for helping! By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+**فارسی** · [English](CONTRIBUTING.en.md)
 
-## Reporting bugs and requesting features
+ممنون که کمک می‌کنید! با مشارکت در این پروژه، [آیین‌نامه رفتاری](CODE_OF_CONDUCT.md) را می‌پذیرید.
 
-Use the [issue templates](https://github.com/hamedsabzian/cert-manager-webhook-parspack/issues/new/choose). For a bug, please include the webhook version, cert-manager version, the webhook logs and the `Challenge` status — and **remove tokens and any other secrets** first. Security problems go through [SECURITY.md](SECURITY.md), not public issues.
+## گزارش اشکال و پیشنهاد قابلیت
 
-## Development setup
+می‌توانید [فرم گزارش اشکال یا پیشنهاد قابلیت](https://github.com/hamedsabzian/cert-manager-webhook-parspack/issues/new/choose) را به فارسی یا انگلیسی پر کنید. برای گزارش اشکال، نسخهٔ وب‌هوک و cert-manager، لاگ وب‌هوک و وضعیت `Challenge` را بنویسید. **پیش از ارسال، توکن‌ها و اطلاعات محرمانه را حذف کنید.**
 
-You need Go (see `go.mod`) and, optionally, Docker.
+مشکلات امنیتی را فقط از [مسیر گزارش خصوصی](SECURITY.md) اطلاع دهید.
+
+## راه‌اندازی محیط توسعه
+
+به Go (نسخه در `go.mod`) و در صورت نیاز Docker احتیاج دارید.
+
+<div dir="ltr">
 
 ```bash
 git clone https://github.com/hamedsabzian/cert-manager-webhook-parspack
@@ -19,24 +25,28 @@ go vet ./...
 go test ./...
 ```
 
-The tests use fakes for the Kubernetes Secret lookup, DNS lookups and the ParsPack HTTP API, so they need no network or cluster.
+</div>
 
-## Pull requests
+آزمون‌ها خواندن Secret، پاسخ DNS و فراخوانی API پارس‌پک را شبیه‌سازی می‌کنند و به کلاستر یا توکن واقعی نیاز ندارند.
 
-1. Open an issue first for anything bigger than a small fix, so we can agree on the approach.
-2. Keep each pull request focused on one change.
-3. Add or update tests for behavior changes. `go vet ./...` and `go test ./...` must pass; CI runs both.
-4. Update the English **and** Persian docs (`README.md` / `README.fa.md`, `docs/`) when behavior or configuration changes. If you cannot write Persian, say so in the PR and a maintainer will help.
-5. Write commit messages in English following [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `chore:` …). PRs are squash-merged.
+## ارسال درخواست ادغام (Pull request)
 
-## Design rules worth knowing
+1. برای تغییرات بزرگ، اول یک Issue باز کنید تا دربارهٔ روش کار به توافق برسیم.
+2. هر درخواست ادغام را به یک تغییر مشخص محدود کنید.
+3. اگر رفتار برنامه تغییر می‌کند، آزمون‌های مرتبط را اضافه یا به‌روز کنید. هر دو دستور `go vet ./...` و `go test ./...` باید بدون خطا اجرا شوند.
+4. اگر رفتار یا تنظیمات عوض شد، راهنمای [فارسی](README.md) و [انگلیسی](README.en.md) و سندهای مرتبط در [docs](docs/) را به‌روز کنید. اگر برای ترجمه کمک می‌خواهید، در توضیحات درخواست بنویسید.
+5. پیام کامیت را به انگلیسی و مطابق [Conventional Commits](https://www.conventionalcommits.org/) بنویسید. هنگام ادغام، کامیت‌ها با هم ترکیب می‌شوند.
 
-- Handlers (`Present`/`CleanUp`) must stay inside the time budget and return an error instead of blocking; cert-manager retries.
-- Records are addressed by exact TXT content. Never delete "all TXT records at a host".
-- Only retry failures a retry can fix.
+## نکات طراحی
 
-## Good first contributions
+- عملیات `Present` و `CleanUp` باید در مهلت تعیین‌شده به پایان برسند. اگر کار تمام نشد، خطا برگردانید تا cert-manager دوباره تلاش کند.
+- هنگام حذف رکورد، مقدار دقیق TXT را مشخص کنید تا رکوردهای چالش‌های دیگر باقی بمانند.
+- فقط برای خطاهای گذرا دوباره تلاش کنید. [جزئیات پیاده‌سازی](docs/how-it-works.md)
 
-- A Helm chart / manifests for deploying the webhook.
-- Pagination for the zone listing (accounts with more than 200 zones).
-- Persian documentation improvements.
+## پیشنهادهایی برای شروع
+
+- تهیهٔ چارت Helm یا فایل‌های استقرار وب‌هوک
+- صفحه‌بندی فهرست ناحیه‌های DNS برای حساب‌هایی با بیش از ۲۰۰ ناحیه
+- بهبود راهنماها و نمونه‌های فارسی و انگلیسی
+
+</div>

@@ -1,26 +1,31 @@
-# Code of Conduct / آیین‌نامه رفتاری
+<div dir="rtl">
 
-This project follows the spirit of the [Contributor Covenant v2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).
-این پروژه به روح [Contributor Covenant v2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/) پایبند است.
+# آیین‌نامهٔ رفتاری
 
-## Our pledge / تعهد ما
+**فارسی** · [English](CODE_OF_CONDUCT.en.md)
 
-We want participation to be a harassment-free experience for everyone, regardless of age, body size, disability, ethnicity, gender identity and expression, level of experience, nationality, appearance, race, religion, or sexual identity and orientation.
-می‌خواهیم مشارکت برای همه، بدون آزار و تبعیض، تجربه‌ای خوشایند باشد.
+این پروژه از اصول [Contributor Covenant نسخهٔ ۲.۱](https://www.contributor-covenant.org/version/2/1/code_of_conduct/) پیروی می‌کند.
 
-## Expected behavior / رفتار مورد انتظار
+## تعهد ما
 
-- Be respectful and constructive; assume good faith. / محترمانه و سازنده باشید.
-- Accept feedback gracefully; focus on what is best for the project. / نقد را بپذیرید و روی بهترین نتیجه برای پروژه تمرکز کنید.
-- English and Persian are both welcome in discussions. / در بحث‌ها فارسی و انگلیسی هر دو پذیرفته است.
+همه باید بتوانند بدون آزار و تبعیض در این پروژه مشارکت کنند. سن، جثه، معلولیت، قومیت، هویت و بیان جنسیتی، تجربه، ملیت، ظاهر، نژاد، مذهب، هویت و گرایش جنسی افراد نباید مانع مشارکتشان شود.
 
-## Unacceptable behavior / رفتار غیرقابل‌قبول
+## رفتار مورد انتظار
 
-- Harassment, insults, trolling, or personal or political attacks. / آزار، توهین، تحریک و حمله‌ی شخصی یا سیاسی.
-- Publishing others' private information (including credentials and API tokens). / انتشار اطلاعات خصوصی دیگران (از جمله توکن و رمز).
-- Any other conduct reasonably considered inappropriate in a professional setting. / هر رفتار دیگری که در محیط حرفه‌ای نامناسب است.
+- با احترام و حسن نیت گفت‌وگو کنید و پیشنهادهای سازنده بدهید.
+- نقد را با روی باز بپذیرید و منافع پروژه را در نظر بگیرید.
+- می‌توانید به فارسی یا انگلیسی در بحث‌ها شرکت کنید.
 
-## Enforcement / اجرا
+## رفتار غیرقابل‌قبول
 
-Maintainers may remove, edit or reject comments, commits, issues and other contributions that violate this code, and may temporarily or permanently ban contributors. To report a violation, use GitHub's "Report content" feature or contact a maintainer via their GitHub profile.
-نگه‌دارندگان می‌توانند محتوای ناقض را حذف یا ویرایش کنند و مشارکت‌کنندگان را موقت یا دائم محروم کنند. برای گزارش، از «Report content» گیت‌هاب یا پروفایل نگه‌دارنده استفاده کنید.
+- آزار، توهین، تحریک عمدی دیگران یا حملهٔ شخصی یا سیاسی
+- انتشار اطلاعات خصوصی دیگران، از جمله رمز عبور و توکن API
+- هر رفتار دیگری که در محیط حرفه‌ای نامناسب تلقی شود
+
+## گزارش و رسیدگی
+
+برای گزارش تخلف، از گزینهٔ **Report content** در گیت‌هاب استفاده کنید یا از طریق پروفایل یکی از نگه‌دارندگان با او تماس بگیرید.
+
+نگه‌دارندگان می‌توانند نظرها، کامیت‌ها، گزارش‌ها و سایر مشارکت‌های مغایر با این آیین‌نامه را حذف، ویرایش یا رد کنند و دسترسی افراد متخلف را به‌صورت موقت یا دائم محدود کنند.
+
+</div>
