@@ -1,195 +1,202 @@
-<div align="center">
+<div dir="rtl" align="center">
 
-# cert-manager-webhook-parspack
+# وب‌هوک پارس‌پک برای cert-manager
 
-**Automatic Let's Encrypt (ACME DNS-01) certificates for domains whose DNS is hosted on ParsPack, via cert-manager.**
+**صدور و تمدید خودکار گواهی TLS از Let's Encrypt برای دامنه‌هایی که DNS آن‌ها روی پارس‌پک است**
+
+**فارسی** · [English](README.en.md)
 
 [![CI](https://github.com/hamedsabzian/cert-manager-webhook-parspack/actions/workflows/ci.yml/badge.svg)](https://github.com/hamedsabzian/cert-manager-webhook-parspack/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-English | [فارسی](README.fa.md)
+</div>
+
+<div dir="rtl">
+
+اگر DNS دامنه‌تان را در پارس‌پک مدیریت می‌کنید، با این وب‌هوک می‌توانید در کوبرنتیز برای دامنهٔ اصلی (`example.com`) و زیردامنه‌هایش (`*.example.com`) یک گواهی وایلدکارد بگیرید. برای صدور یا تمدید گواهی لازم نیست رکورد DNS را دستی تغییر دهید یا سرویس را در دسترس اینترنت بگذارید.
+
+در روش **DNS-01**، وب‌هوک به درخواست [cert-manager](https://cert-manager.io) یک رکورد موقت `TXT` با نام `_acme-challenge` در پارس‌پک می‌سازد. وقتی همهٔ نیم‌سرورهای دامنه مقدار درست را برگردانند، اعتبارسنجی ادامه پیدا می‌کند. در پایان، وب‌هوک فقط مقدار مربوط به همان چالش را پاک می‌کند. [جزئیات فنی](docs/how-it-works.md)
+
+> این پروژه **غیررسمی** است و از API عمومی سرویس CDN پارس‌پک استفاده می‌کند. پارس‌پک در توسعه، تأیید یا پشتیبانی آن نقشی ندارد.
+
+## پیش از شروع
+
+- یک کلاستر کوبرنتیز با [cert-manager](https://cert-manager.io/docs/installation/) نسخهٔ ۱.۱۵ یا بالاتر داشته باشید. پروژه با نسخهٔ `1.15.3` ساخته شده است.
+- مطمئن شوید نیم‌سرورهای دامنه به پارس‌پک (`*.parspack.net`) اشاره می‌کنند و رکوردهای عمومی دامنه از اینترنت قابل بررسی‌اند.
+- از بخش **Generate API token** در پنل CDN پارس‌پک توکن بگیرید.
+- برای اجرای دستورهای زیر به Git، Docker، یک رجیستری در دسترس کلاستر، Bash و `kubectl` نیاز دارید.
+
+**این مخزن هنوز چارت Helm یا فایل‌های آمادهٔ استقرار وب‌هوک را ندارد.** پوشهٔ [نمونه‌ها](examples/) برای تنظیم توکن، صادرکننده و گواهی است. برای استقرار خود وب‌هوک، مرحلهٔ ۲ را ببینید.
+
+## نصب و دریافت اولین گواهی
+
+### ۱. ایمیج را بسازید
+
+در دستورهای زیر `registry.example.com/team` را با آدرس رجیستری و مسیر پروژهٔ خودتان جایگزین کنید.
+
+<div dir="ltr">
+
+```bash
+git clone https://github.com/hamedsabzian/cert-manager-webhook-parspack.git
+cd cert-manager-webhook-parspack
+IMAGE=registry.example.com/team/cert-manager-webhook-parspack:0.1.0
+docker build -t "$IMAGE" . && docker push "$IMAGE"
+```
 
 </div>
 
-> **Unofficial project.** It is not affiliated with, endorsed by, or supported by ParsPack. It only calls ParsPack's public CDN/DNS API.
+در زمان ساخت ایمیج، `go test ./...` اجرا می‌شود. اگر آزمونی شکست بخورد، ساخت ایمیج متوقف می‌شود.
 
-## What is this?
+### ۲. وب‌هوک را در کلاستر مستقر کنید
 
-[cert-manager](https://cert-manager.io) can issue TLS certificates from Let's Encrypt automatically, but to prove you own a domain with the **DNS-01** challenge it must create a temporary `_acme-challenge` TXT record in your DNS zone. cert-manager has no built-in support for ParsPack, so it needs a *webhook solver*.
+[چارت نمونهٔ cert-manager](https://github.com/cert-manager/webhook-example/tree/master/deploy/example-webhook) را برای کلاستر خود تنظیم کنید.
 
-This project is that webhook. It runs inside your Kubernetes cluster and, when cert-manager asks, it:
+- در `Deployment` آدرس ایمیج مرحلهٔ قبل را قرار دهید و یک `Service` برای آن بسازید.
+- متغیر محیطی `GROUP_NAME` را روی نام یک گروه API زیر دامنهٔ خودتان تنظیم کنید، مثلاً `acme.example.com`. وب‌هوک بدون این متغیر اجرا نمی‌شود.
+- مانند چارت نمونه، گواهی TLS سرویس، ثبت `APIService` و مجوزهای RBAC وب‌هوک را تنظیم کنید. نام گروه در `APIService` باید با `GROUP_NAME` یکی باشد.
+- به حساب سرویس وب‌هوک مجوز `get` روی Secret توکن پارس‌پک در فضای نام مرحلهٔ بعد بدهید.
 
-1. **creates** the challenge TXT record in your ParsPack zone,
-2. **waits until every authoritative nameserver serves it**, so Let's Encrypt validates reliably,
-3. **deletes** the record once the challenge is finished.
+### ۳. توکن پارس‌پک را در یک Secret ذخیره کنید
 
-## Why use it?
+طبق هشدار پنل پارس‌پک، این توکن می‌تواند کلیدهای خصوصی ذخیره‌شده را بخواند. **توکن را در مخزن، فایل تنظیمات یا گزارش خطا قرار ندهید.** دستور زیر توکن را در Bash بدون نمایش روی صفحه می‌خواند.
 
-- Issue **wildcard certificates** (`*.example.com`) for ParsPack-hosted domains, which HTTP-01 cannot do.
-- Issue certificates for services that are **not reachable from the internet**.
-- Fully automatic issuance **and renewal**, with no manual DNS edits.
-
-## Features
-
-- Implements the cert-manager external webhook interface (`Present` / `CleanUp`).
-- **Propagation gate:** `Present` only succeeds after *all* authoritative nameservers (queried concurrently) return the TXT value. ParsPack's nameservers can lag by minutes, and a challenge accepted while one is stale fails Let's Encrypt's multi-vantage-point validation.
-- **No orphaned records:** every handler runs under a 20 s budget (8 s per API request) so the extension apiserver never kills a handler mid-flight. `CleanUp`'s `DELETE` is retried up to 4 times with exponential backoff, only for failures a retry can survive (transport errors, 5xx, 429, 408).
-- **Idempotent:** a repeated `Present` does not pile up duplicate TXT values, and a repeated `CleanUp` is treated as success.
-- **Safe with wildcards:** records are always addressed by their exact TXT content. `example.com` and `*.example.com` create two live challenges on the same host; deleting one never touches the other.
-- **Zone UUID cache** (1 h), invalidated automatically when ParsPack answers `404`.
-- Small, non-root container image with unit tests run during the build.
-
-## How it works
-
-```
-Ingress / Certificate ──► cert-manager ──► ClusterIssuer (webhook solver "parspack")
-                                                   │
-                                                   ▼
-                                       cert-manager-webhook-parspack
-                                       │            │             │
-                       find zone UUID  │  create    │  verify on  │  delete TXT
-                       (ParsPack API)  │  TXT       │  every NS   │  (CleanUp)
-                                       ▼            ▼             ▼
-                                 ParsPack API   ParsPack API   authoritative DNS
-```
-
-See [docs/how-it-works.md](docs/how-it-works.md) for the full flow and design decisions.
-
-## Requirements
-
-- Kubernetes with [cert-manager](https://cert-manager.io) **v1.15 or newer** (built against v1.15.3).
-- A domain whose nameservers are ParsPack's (`*.parspack.net`).
-- A ParsPack CDN API token (ParsPack CDN dashboard → *Generate API token*).
-
-> **Treat the API token as a credential.** According to ParsPack's dashboard it grants read access to stored private keys. Keep it in a Kubernetes `Secret`; never inline it in a `ClusterIssuer`.
-
-## Installation
-
-### 1. Build the image
+<div dir="ltr">
 
 ```bash
-docker build -t <your-registry>/cert-manager-webhook-parspack:0.1.0 .
-docker push <your-registry>/cert-manager-webhook-parspack:0.1.0
+read -rs -p 'ParsPack API token: ' PARSPACK_TOKEN && printf '\n'
+printf '%s' "$PARSPACK_TOKEN" | kubectl -n cert-manager create secret generic parspack-api-token \
+  --from-file=apiToken=/dev/stdin
+unset PARSPACK_TOKEN
 ```
 
-The build runs `go test ./...`; it fails if any test fails.
+</div>
 
-### 2. Deploy the webhook
+برای `ClusterIssuer`، فضای نام پیش‌فرض توکن `cert-manager` است. اگر [فضای نام منابع کلاستر](https://cert-manager.io/docs/configuration/#cluster-resource-namespace) را با `--cluster-resource-namespace` تغییر داده‌اید، همان مقدار را در دستور بالا و مجوزهای وب‌هوک به کار ببرید. [نمونهٔ ساختار Secret](examples/secret.yaml)
 
-This repository ships the webhook binary and image only. **It does not include a Helm chart or Kubernetes manifests yet.** Deploy the image the same way cert-manager's reference webhook is deployed — see [cert-manager/webhook-example](https://github.com/cert-manager/webhook-example/tree/master/deploy/example-webhook) and adapt it. In short, you need:
+### ۴. صادرکننده را تنظیم کنید
 
-- a `Deployment` + `Service` running the image, with the environment variable **`GROUP_NAME`** set (required; the process panics without it) to an API group you own, e.g. `acme.example.com`;
-- the `APIService` registration and webhook serving certificate, as in the reference chart;
-- RBAC allowing the webhook's service account to **`get` Secrets in the namespace that holds the token Secret** (normally `cert-manager`), plus the standard webhook RBAC from the reference chart.
+فایل [clusterissuer.yaml](examples/clusterissuer.yaml) دو صادرکننده دارد. در **هر دو بخش**، `you@example.com` را با ایمیل خودتان و `acme.example.com` را با مقدار دقیق `GROUP_NAME` جایگزین کنید. مقدار `solverName` باید `parspack` بماند.
 
-Contributions of a Helm chart are very welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
-
-### 3. Create the API token Secret
+<div dir="ltr">
 
 ```bash
-kubectl -n cert-manager create secret generic parspack-api-token \
-  --from-literal=apiToken='<YOUR_PARSPACK_API_TOKEN>'
+kubectl apply -f examples/clusterissuer.yaml
+kubectl get clusterissuer parspack-issuer-staging parspack-issuer
 ```
 
-### 4. Create a ClusterIssuer
+</div>
 
-```yaml
-apiVersion: cert-manager.io/v1
-kind: ClusterIssuer
-metadata:
-  name: parspack-issuer
-spec:
-  acme:
-    server: https://acme-v02.api.letsencrypt.org/directory
-    email: you@example.com
-    privateKeySecretRef:
-      name: parspack-issuer-account-key
-    solvers:
-      - dns01:
-          webhook:
-            groupName: acme.example.com   # must equal GROUP_NAME
-            solverName: parspack
-            config:
-              apiTokenSecretRef:
-                name: parspack-api-token
-                key: apiToken
-              ttl: 60
+وقتی مقدار `READY` برای `parspack-issuer-staging` برابر `True` شد، گواهی آزمایشی درخواست کنید.
+
+### ۵. اول صدور گواهی را آزمایش کنید
+
+فایل [certificate-wildcard.yaml](examples/certificate-wildcard.yaml) به‌صورت پیش‌فرض از صادرکنندهٔ **اصلی** استفاده می‌کند. برای آزمایش، یک کپی از آن بسازید.
+
+<div dir="ltr">
+
+```bash
+cp examples/certificate-wildcard.yaml certificate-staging.yaml
 ```
 
-More examples are in [`examples/`](examples). Use the Let's Encrypt **staging** server (`https://acme-staging-v02.api.letsencrypt.org/directory`) while testing to avoid rate limits.
+</div>
 
-### 5. Request a certificate
+در `certificate-staging.yaml` این مقادیر را تغییر دهید تا گواهی آزمایشی جدا از گواهی اصلی ذخیره شود.
 
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: my-app
-  annotations:
-    cert-manager.io/cluster-issuer: "parspack-issuer"
-spec:
-  tls:
-    - hosts: ["app.example.com"]
-      secretName: my-app-tls
-  # ...
+| فیلد | مقدار آزمایشی |
+|---|---|
+| `metadata.name` | `example-com-staging` |
+| `spec.secretName` | `example-com-staging-tls` |
+| `spec.issuerRef.name` | `parspack-issuer-staging` |
+| `spec.dnsNames` | به‌جای `example.com` و `"*.example.com"` دامنهٔ خودتان و وایلدکارد آن را بنویسید. گیومه‌ها را نگه دارید. |
+
+<div dir="ltr">
+
+```bash
+kubectl apply -f certificate-staging.yaml
+kubectl -n default get certificate example-com-staging -w
 ```
 
-## Required cert-manager setting
+</div>
 
-By default cert-manager checks DNS-01 propagation through the cluster's own DNS, which can cache a negative (`NXDOMAIN`) answer and make checks hang. Point it at public resolvers:
+وقتی `READY` برابر `True` شد، با `Ctrl+C` از حالت مشاهده خارج شوید. گواهی آزمایشی برای بررسی فرایند صدور است و مرورگرها به آن اعتماد نمی‌کنند.
 
+### ۶. گواهی اصلی را بگیرید
+
+در فایل اصلی [certificate-wildcard.yaml](examples/certificate-wildcard.yaml) همان دامنه‌ها را در `spec.dnsNames` قرار دهید و `spec.issuerRef.name` را برابر `parspack-issuer` نگه دارید. پس از آماده شدن صادرکنندهٔ اصلی، دستورهای زیر را اجرا کنید.
+
+<div dir="ltr">
+
+```bash
+kubectl apply -f examples/certificate-wildcard.yaml
+kubectl -n default get certificate example-com -w
 ```
+
+</div>
+
+با آماده شدن گواهی، cert-manager آن را در Secret به نام `example-com-tls` در فضای نام `default` ذخیره و به‌موقع تمدید می‌کند. برای استفاده در `Ingress`، همین نام را در `spec.tls[].secretName` بنویسید. گواهی و Ingress باید در یک فضای نام باشند.
+
+## اگر گواهی آماده نشد
+
+<div dir="ltr">
+
+```bash
+kubectl -n default describe certificate example-com-staging
+kubectl -n default get challenges
+kubectl -n default describe challenge
+```
+
+</div>
+
+- **وب‌هوک در دسترس نیست.** وضعیت `APIService`، گواهی سرویس و یکسان بودن `groupName` و `GROUP_NAME` را بررسی کنید.
+- **خواندن توکن خطا می‌دهد.** نام Secret، کلید `apiToken`، فضای نام و مجوز `get` حساب سرویس را بررسی کنید.
+- **پیام `TXT … not yet served` را می‌بینید.** هماهنگ شدن نیم‌سرورها گاهی چند دقیقه طول می‌کشد. cert-manager دوباره تلاش می‌کند. اگر خطا ادامه داشت، دسترسی وب‌هوک به تک‌تک نیم‌سرورهای دامنه را بررسی کنید.
+
+اگر پاسخ DNS داخل کلاستر با پاسخ عمومی فرق دارد، می‌توانید [تنظیمات بررسی DNS-01](https://cert-manager.io/docs/configuration/acme/dns01/#setting-nameservers-for-dns01-self-check) را در کنترلر cert-manager تغییر دهید. برای نمونه، اگر کلاستر به سرورهای زیر دسترسی دارد، می‌توانید این دو گزینه را به آرگومان‌های کنترلر اضافه کنید.
+
+<div dir="ltr">
+
+```text
 --dns01-recursive-nameservers=1.1.1.1:53,8.8.8.8:53
 --dns01-recursive-nameservers-only
 ```
 
-## Configuration
+</div>
 
-Set under `solvers[].dns01.webhook.config`:
+این تنظیم اختیاری است. کش این سرورها ممکن است بررسی را طولانی‌تر کند. وب‌هوک همچنان مستقیماً از همهٔ نیم‌سرورهای دامنه پرس‌وجو می‌کند.
 
-| Field | Default | Description |
+## تنظیمات وب‌هوک
+
+فیلدهای زیر را در `spec.acme.solvers[].dns01.webhook.config` تنظیم کنید.
+
+| فیلد | پیش‌فرض | کاربرد |
 |---|---|---|
-| `apiTokenSecretRef.name` | — (**required**) | Name of the Secret holding the token. Must be in the namespace cert-manager resolves for the issuer (`cert-manager` for a `ClusterIssuer`). |
-| `apiTokenSecretRef.key` | `apiToken` | Key inside the Secret. |
-| `ttl` | `60` | TTL of the TXT record. Must be one of the values ParsPack allows (1, 2, 5, 10, 30, 60, 180, 300, …). |
-| `apiBase` | `https://my.parspack.com/cdnapi` | ParsPack API base URL. |
+| `apiTokenSecretRef.name` | الزامی | نام Secret حاوی توکن پارس‌پک |
+| `apiTokenSecretRef.key` | `apiToken` | نام کلید توکن در Secret |
+| `ttl` | `60` | مدت اعتبار رکورد TXT برحسب ثانیه، از مقادیر مجاز پارس‌پک |
+| `apiBase` | `https://my.parspack.com/cdnapi` | نشانی پایهٔ API پارس‌پک |
 
-Environment variable:
+## فراخوانی‌های API پارس‌پک
 
-| Variable | Required | Description |
-|---|---|---|
-| `GROUP_NAME` | yes | API group name served by the webhook; must match `groupName` in the issuer. |
-
-## ParsPack API calls used
-
-| Purpose | Endpoint |
+| هدف | Endpoint |
 |---|---|
-| Find zone UUID | `GET /external/api/v1/zones` |
-| Read records | `GET /external/api/v2/zones/{uuid}/dns-records` |
-| Create TXT | `POST /external/api/v2/zones/{uuid}/dns-records` |
-| Delete TXT | `DELETE /external/api/v2/zones/{uuid}/dns-records` |
+| پیدا کردن UUID زون | `GET /external/api/v1/zones` |
+| خواندن رکوردها | `GET /external/api/v2/zones/{uuid}/dns-records` |
+| ساخت TXT | `POST /external/api/v2/zones/{uuid}/dns-records` |
+| حذف TXT | `DELETE /external/api/v2/zones/{uuid}/dns-records` |
 
-## Known limitations
+## محدودیت‌ها
 
-- **Zone lookup reads one page (200 zones).** Accounts with more than 200 zones are not supported yet.
-- **User-Agent workaround.** ParsPack's WAF has been observed answering Go's default `Go-http-client` User-Agent with `403 IP Blocked`, so the webhook sends `curl/8.0`. If ParsPack changes this behaviour, the constant `userAgent` in `main.go` is the place to change.
-- No Helm chart / manifests are bundled (see [Installation](#2-deploy-the-webhook)).
-- This project is based on ParsPack's API behaviour as observed in practice (for example, a `400 Records not found…` for deleting a missing record). It is not backed by an official API contract, and may break if the API changes.
+- وب‌هوک فقط ۲۰۰ ناحیهٔ DNS اول حساب را بررسی می‌کند. اگر دامنه در صفحهٔ بعد باشد، وب‌هوک آن را پیدا نمی‌کند.
+- پیاده‌سازی بر اساس رفتار مشاهده‌شدهٔ API پارس‌پک است و ممکن است با تغییر آن نیاز به به‌روزرسانی داشته باشد. [توضیح رفتار API و محدودیت‌های زمانی](docs/how-it-works.md)
 
-## Development
+## مشارکت و پشتیبانی
 
-```bash
-go vet ./...
-go test ./...      # unit tests; no network or cluster needed
-docker build .     # also runs the tests
-```
+برای [گزارش اشکال یا پیشنهاد قابلیت](https://github.com/hamedsabzian/cert-manager-webhook-parspack/issues/new/choose) می‌توانید فارسی بنویسید. برای اجرای آزمون‌ها و ارسال تغییرات، [راهنمای مشارکت](CONTRIBUTING.md) و [آیین‌نامهٔ رفتاری](CODE_OF_CONDUCT.md) را بخوانید.
 
-The tests cover FQDN-to-host conversion, config defaults, the zone-UUID cache and its 404 invalidation, the `CleanUp` retry policy, the handler time budget and the propagation gate.
+مشکلات امنیتی را طبق [سیاست امنیتی](SECURITY.md) به‌صورت خصوصی گزارش کنید.
 
-## Contributing
-
-Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) first. Report security problems privately as described in [SECURITY.md](SECURITY.md).
-
-## License
+## مجوز
 
 [MIT](LICENSE)
+
+</div>

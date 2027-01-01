@@ -1,4 +1,4 @@
-# ClusterIssuer using the ParsPack DNS-01 webhook.
+# در هر دو بخش، ایمیل و نام گروه را تغییر دهید. ابتدا از صادرکنندهٔ آزمایشی استفاده کنید.
 # Start with the staging server; switch to production once it works.
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
@@ -13,7 +13,7 @@ spec:
     solvers:
       - dns01:
           webhook:
-            groupName: acme.example.com # must equal the webhook's GROUP_NAME
+            groupName: acme.example.com # باید با GROUP_NAME وب‌هوک یکی باشد
             solverName: parspack
             config:
               apiTokenSecretRef:
